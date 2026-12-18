@@ -16,7 +16,7 @@ Prepare the model on a GPU workstation: load and quantize StreamVLN, prune it, a
 You need Linux, conda and an NVIDIA GPU. BF16 takes about 16 GB of GPU memory; NF4 takes less.
 
 ```bash
-git clone -b basevln https://github.com/<owner>/EdgeVLN.git && cd EdgeVLN
+git clone -b basevln https://github.com/D3fy-Crypto/edge_vln.git && cd edge_vln
 
 conda create -n edgevln python=3.9 -y && conda activate edgevln
 conda install habitat-sim==0.2.4 withbullet headless -c conda-forge -c aihabitat -y
