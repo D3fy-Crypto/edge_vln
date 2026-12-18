@@ -1,0 +1,17 @@
+# weights, datasets and outputs never go into git
+checkpoints/
+data/
+outputs/
+results_jetson/
+*.safetensors
+*.gguf
+*.bin
+*.pt
+*.pth
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+.env
+.vscode/
+.idea/

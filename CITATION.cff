@@ -1,0 +1,7 @@
+cff-version: 1.2.0
+message: "If you use EdgeVLN, please cite the paper. Author and publication details will be added on acceptance."
+title: "EdgeVLN"
+type: software
+license: CC-BY-NC-SA-4.0
+authors:
+  - name: "The EdgeVLN authors"
