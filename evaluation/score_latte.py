@@ -45,7 +45,7 @@ def main():
     if a.source.endswith(".npz"):
         eps, th = load_traces(a.source)
     else:
-        from latte.model import load_head
+        from latte.heads import load_head
         from latte.rollouts import attach_scores, load_rollouts, run_head
         assert a.head, "--head is required for a rollout folder"
         model, ck = load_head(a.head)
