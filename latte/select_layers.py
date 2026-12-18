@@ -15,7 +15,7 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from latte.model import LatteHead                                # noqa: E402
+from latte.heads import LatteHead                                # noqa: E402
 from latte.policy import evaluate, solve_threshold               # noqa: E402
 from latte.rollouts import attach_scores, load_rollouts, run_head  # noqa: E402
 from latte.train import EPOCHS, LR, labels, normalization, seeds  # noqa: E402

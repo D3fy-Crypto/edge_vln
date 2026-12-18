@@ -15,7 +15,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from latte.model import load_head                                # noqa: E402
+from latte.heads import load_head                                # noqa: E402
 
 ORDER = ["f.0.weight", "f.0.bias", "f.3.weight", "f.3.bias", "f.5.weight", "f.5.bias"]
 
