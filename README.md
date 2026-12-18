@@ -15,7 +15,7 @@ Check the paper's numbers, evaluate a model in the simulator, or measure speed a
 ## 1. Recompute the paper's results
 
 ```bash
-git clone -b evaluation https://github.com/<owner>/EdgeVLN.git && cd EdgeVLN
+git clone -b evaluation https://github.com/D3fy-Crypto/edge_vln.git && cd edge_vln
 pip install numpy scipy
 python evaluation/check_paper_numbers.py
 ```
