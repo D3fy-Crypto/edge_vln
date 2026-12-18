@@ -1,87 +1,115 @@
-# EdgeVLN
+# EdgeVLN · `basevln`
 
-**A vision-language navigation model that runs entirely on a robot's own computer.**
+Prepare the model on a GPU workstation: load and quantize StreamVLN, prune it, and train the LATTE stop head.
 
-You tell the robot where to go in plain English. EdgeVLN watches the camera and picks the next move, with no
-server and no network connection. It runs [StreamVLN](https://github.com/InternRobotics/StreamVLN), an
-8-billion-parameter model, on an NVIDIA Jetson Orin NX with 16 GB of memory.
+[Overview](../../tree/main) · **basevln** · [evaluation](../../tree/evaluation) · [deployment](../../tree/deployment)
 
-![Camera and instruction go into EdgeVLN on the Jetson, which outputs the next action](assets/edgevln-overview.png)
+| Folder | What it does |
+|---|---|
+| `quantization/` | loads StreamVLN as BF16, INT8, NF4, INT4, INT2 or IQ4_NL |
+| `latte/` | collects rollouts, then trains, checks and exports the LATTE stop head |
+| `pruning/` | removes MLP channels and repairs the model with LoRA (tested in the paper, not used on the robot) |
+| `streamvln/`, `llava/`, `trl/`, `config/`, `scripts/`, `realworld/` | StreamVLN base code |
 
-## Which branch do I need?
+## 1. Install
 
-This page is the front door. The code is in three branches.
-
-| I want to… | Branch | Needs |
-|---|---|---|
-| Quantize, prune or fine-tune the model, or train the LATTE stop head | [`basevln`](../../tree/basevln) | GPU workstation |
-| Check the paper's numbers, or evaluate a model in the simulator | [`evaluation`](../../tree/evaluation) | any computer for the numbers; a GPU for the simulator |
-| Run EdgeVLN on a robot | [`deployment`](../../tree/deployment) | Jetson Orin NX 16 GB |
-
-## Try it now
-
-This recomputes the paper's accuracy results from the released per-episode data. It takes seconds and needs no
-GPU, no model weights and no simulator.
+You need Linux, conda and an NVIDIA GPU. BF16 takes about 16 GB of GPU memory; NF4 takes less.
 
 ```bash
-git clone -b evaluation https://github.com/<owner>/EdgeVLN.git
-cd EdgeVLN
-pip install numpy scipy
-python evaluation/check_paper_numbers.py
+git clone -b basevln https://github.com/<owner>/EdgeVLN.git && cd EdgeVLN
+
+conda create -n edgevln python=3.9 -y && conda activate edgevln
+conda install habitat-sim==0.2.4 withbullet headless -c conda-forge -c aihabitat -y
+git clone --branch v0.2.4 https://github.com/facebookresearch/habitat-lab.git ../habitat-lab
+pip install -e ../habitat-lab/habitat-lab -e ../habitat-lab/habitat-baselines
+
+pip install torch==2.1.2 torchvision==0.16.2 --index-url https://download.pytorch.org/whl/cu121
+pip install -r requirements.txt
+pip install flash-attn==2.5.9.post1 --no-build-isolation   # pruning only
+pip install hqq                                            # INT4 and INT2 only
 ```
 
-## What EdgeVLN changes
+We used transformers 4.45.1, bitsandbytes 0.41.0 and peft 0.5.0. The HQQ version used for the paper was not
+recorded.
 
-1. **A smaller model.** The feed-forward weights, 71% of the checkpoint, are stored in 4 bits (IQ4_NL) and run
-   with llama.cpp instead of PyTorch.
-2. **A shorter pause.** Every 32 steps the model clears its context and re-reads 8 past frames, and the robot
-   has to wait. EdgeVLN saves the embeddings of those frames and drops repeated views of the same place.
-3. **A better stop.** Many failures are *overshoots*: the robot reaches the goal and walks past it. **LATTE**, a
-   7.5 MB add-on, reads the model's hidden states and can stop the robot earlier.
+## 2. Get the model and data
 
-## Results
+```bash
+pip install -U "huggingface_hub[cli]"
+huggingface-cli download mengwei0427/StreamVLN_Video_qwen_1_5_r2r_rxr_envdrop_scalevln_v1_3 \
+    --local-dir checkpoints/streamvln
+```
 
-**On the robot** (Jetson Orin NX 16 GB, average of 5 replayed episodes)
+| Data | Where to get it | Put it in | Needed for |
+|---|---|---|---|
+| Matterport3D scenes | [project page](https://niessner.github.io/Matterport/) (access request) | `data/scene_datasets/mp3d/` | LATTE rollouts, simulator |
+| VLN-CE R2R episodes | [StreamVLN instructions](https://github.com/InternRobotics/StreamVLN#-data-preparation) | `data/datasets/r2r/{train,val_seen,val_unseen}/` | LATTE rollouts, simulator |
+| R2R trajectory data (v1-3) | [Hugging Face](https://huggingface.co/datasets/cywan/StreamVLN-Trajectory-Data) | `data/trajectory_data/R2R/` with `annotations_v1-3.json` and `images/` | pruning |
 
-| Setup | Time per step | Pause every 32 steps | Energy per step | Peak memory |
-|---|--:|--:|--:|--:|
-| PyTorch + NF4 | 1.09 s | 10.56 s | 20.79 J | 13.51 GiB |
-| llama.cpp + IQ4_NL | 0.71 s | 9.20 s | 12.57 J | 10.49 GiB |
-| **EdgeVLN** | **0.62 s** | **5.00 s** | **11.15 J** | **10.69 GiB** |
+To keep data elsewhere, set `EDGEVLN_DATA=/path/to/data`.
 
-EdgeVLN is 1.76× faster per step and uses 1.87× less energy than PyTorch + NF4.
+## 3. Quantize
 
-**In simulation** (VLN-CE R2R val-unseen, 1,839 episodes)
+Only the feed-forward weights of the language model are quantized. Everything else stays in BF16.
 
-| Model | Weights | Success rate |
-|---|--:|--:|
-| StreamVLN, full precision | 16.06 GB | 57.69% |
-| StreamVLN, IQ4_NL | 7.94 GB | 57.31% |
-| IQ4_NL + LATTE, mean of 10 training seeds | 7.94 GB + 7.5 MB | **58.19%** |
-| IQ4_NL + LATTE, best seed (the one on the robot) | 7.94 GB + 7.5 MB | 58.62% |
+```python
+from quantization.loader import load_streamvln
+model, tokenizer = load_streamvln("checkpoints/streamvln", quant="nf4")   # none int8 nf4 int4 int2 iq4nl
+```
 
-The two LATTE rows do not include memory-token pruning. With pruning, the best seed reaches 58.56%. LATTE is
-scored by replaying recorded episodes: it can only stop the robot earlier, so the steps before the stop are
-unchanged.
+To save a smaller checkpoint: `python quantization/export.py --model_path checkpoints/streamvln --quant int4 --out checkpoints/streamvln-int4`
 
-How we got here, including what we tried and rejected: [docs/experiments.md](docs/experiments.md).
+`iq4nl` converts the weights to exactly the values IQ4_NL stores, but keeps them in BF16, so it measures accuracy
+and saves no memory. The 7.94 GB version is a GGUF file that runs in llama.cpp.
 
-## Release status
+## 4. Train LATTE
 
-| Item | Status |
-|---|---|
-| Quantization, pruning and LATTE training code | available in [`basevln`](../../tree/basevln) |
-| Evaluation code and per-episode results | available in [`evaluation`](../../tree/evaluation) |
-| llama.cpp driver for the Jetson | coming soon in [`deployment`](../../tree/deployment) |
-| Model weights (GGUF files, LATTE head) | coming soon on Hugging Face |
+```bash
+# a. run the BF16 model in the simulator and save hidden states (this is the slow part; it can be resumed)
+torchrun --nproc_per_node=1 latte/collect_rollouts.py --model_path checkpoints/streamvln \
+    --eval_split train --max_episodes 3184 --output_path outputs/latte/train
+torchrun --nproc_per_node=1 latte/collect_rollouts.py --model_path checkpoints/streamvln \
+    --eval_split val_seen --max_episodes 174 --output_path outputs/latte/val_seen
 
-Weights are never stored in this repository.
+# b. train ten seeds (runs on the CPU)
+python latte/train.py --train outputs/latte/train --calib outputs/latte/val_seen --seeds 0-9 \
+    --out outputs/latte/heads
 
-## Citation
+# c. convert one head for the llama.cpp driver
+python latte/export_head.py outputs/latte/heads/mlp_L22-28_s8.pt latte_L22-28_s8.bin
+```
 
-The paper is under review. Citation details will be added here.
+LATTE gives two scores at each decision: how close the goal is, and whether to stop now. It stops the robot when
+the closeness has passed a threshold and then fallen by 0.05, the stop score is at least 0.05, and at least 10
+steps have been taken. The rule is in [`latte/policy.py`](latte/policy.py).
 
-## Licence and credits
+`latte/select_layers.py` compares input layers with cross-validation on the training rollouts.
 
-[CC BY-NC-SA 4.0](LICENSE), for non-commercial use. EdgeVLN builds on StreamVLN, LLaVA-NeXT, TRL and
-llama.cpp; see [NOTICE.md](NOTICE.md).
+A retrained head will not match the released one exactly. Expect seeds to differ by several episodes out of 1,839,
+and report the mean over seeds.
+
+## 5. Prune and heal (optional)
+
+```bash
+bash pruning/run.sh
+```
+
+This ranks MLP channels, writes four pruned models the size of the INT8, IQ4_NL, INT4 and INT2 models, and repairs
+each with LoRA distillation from the BF16 model. It needs a GPU with bfloat16 support and `flash-attn`. Healing
+took 47 to 72 minutes per model on an RTX A6000. At every size, quantization gave a higher success rate.
+
+## 6. Next
+
+- Measure success rate: [`evaluation`](../../tree/evaluation)
+- Run on the robot: [`deployment`](../../tree/deployment)
+
+## Changes to StreamVLN
+
+- `streamvln/streamvln_eval.py`: the first prompt after a context clear always includes its history frames (the
+  original crashed when the model returned fewer than four actions); optional hooks and episode subsets were added.
+- `streamvln/streamvln_dagger.py`: the scene folder is an argument.
+- `streamvln/dataset/vln_action_dataset.py`: added a missing import.
+- `streamvln_agent.py`, `http_realworld_server.py`: `--model_path` is required instead of pointing to a private path.
+- Unused EVA-CLIP encoders and demo images were removed from `llava/`.
+
+Licence: [CC BY-NC-SA 4.0](LICENSE). Credits: [NOTICE.md](NOTICE.md).
