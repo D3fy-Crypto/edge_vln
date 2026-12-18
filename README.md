@@ -1,115 +1,108 @@
-# EdgeVLN · `basevln`
+# EdgeVLN · `evaluation`
 
-Prepare the model on a GPU workstation: load and quantize StreamVLN, prune it, and train the LATTE stop head.
+Check the paper's numbers, evaluate a model in the simulator, or measure speed and power on a Jetson.
 
-[Overview](../../tree/main) · **basevln** · [evaluation](../../tree/evaluation) · [deployment](../../tree/deployment)
+[Overview](../../tree/main) · [basevln](../../tree/basevln) · **evaluation** · [deployment](../../tree/deployment)
 
-| Folder | What it does |
+| I want to… | Section | Needs |
+|---|---|---|
+| Recompute the paper's accuracy results | [1](#1-recompute-the-papers-results) | Python with numpy and scipy |
+| Compare two runs | [2](#2-compare-two-runs) | the same |
+| Evaluate a model in Habitat | [3](#3-evaluate-in-the-simulator) | GPU, Matterport3D |
+| Score a LATTE head | [4](#4-score-latte) | nothing extra for released data |
+| Measure latency and power | [5](#5-measure-on-the-jetson) | Jetson, llama.cpp driver |
+
+## 1. Recompute the paper's results
+
+```bash
+git clone -b evaluation https://github.com/<owner>/EdgeVLN.git && cd EdgeVLN
+pip install numpy scipy
+python evaluation/check_paper_numbers.py
+```
+
+It reads the result of every episode, prints each success rate and paired test, and fails if any value differs from
+the paper.
+
+Released data, all for the 1,839 episodes of VLN-CE R2R val-unseen:
+
+| Path | Content |
 |---|---|
-| `quantization/` | loads StreamVLN as BF16, INT8, NF4, INT4, INT2 or IQ4_NL |
-| `latte/` | collects rollouts, then trains, checks and exports the LATTE stop head |
-| `pruning/` | removes MLP channels and repairs the model with LoRA (tested in the paper, not used on the robot) |
-| `streamvln/`, `llava/`, `trl/`, `config/`, `scripts/`, `realworld/` | StreamVLN base code |
+| `results/per_episode/*.csv` | success, oracle success, SPL, distance to goal and steps for each episode of each model |
+| `results/latte_traces/*.npz` | distance to goal, path length and LATTE scores (seed 8) at every step |
+| `results/latte_seeds/` | results of all ten seeds for four choices of input layers |
+| `results/pruning/` | healing logs, held-out accuracy, data checks, the 200-episode val-seen subset |
+| `results/jetson/summary.csv` | average latency, stall, power, energy and memory of each Jetson configuration |
 
-## 1. Install
+Three pairs of files are easy to mix up:
 
-You need Linux, conda and an NVIDIA GPU. BF16 takes about 16 GB of GPU memory; NF4 takes less.
+- `BF16` is the run in the paper (57.69%). `BF16_run2` is an earlier run of the same model (56.77%). Prompt wording
+  is drawn at random during evaluation, so two runs of one model differ on some episodes.
+- `IQ4_NL` ran in llama.cpp (57.31%). `IQ4_NL_pytorch` has the same weights in PyTorch (57.26%).
+- `IQ4_NL_voxel` and `IQ4_NL_random` use voxel pruning and the random control.
 
-```bash
-git clone -b basevln https://github.com/<owner>/EdgeVLN.git && cd EdgeVLN
-
-conda create -n edgevln python=3.9 -y && conda activate edgevln
-conda install habitat-sim==0.2.4 withbullet headless -c conda-forge -c aihabitat -y
-git clone --branch v0.2.4 https://github.com/facebookresearch/habitat-lab.git ../habitat-lab
-pip install -e ../habitat-lab/habitat-lab -e ../habitat-lab/habitat-baselines
-
-pip install torch==2.1.2 torchvision==0.16.2 --index-url https://download.pytorch.org/whl/cu121
-pip install -r requirements.txt
-pip install flash-attn==2.5.9.post1 --no-build-isolation   # pruning only
-pip install hqq                                            # INT4 and INT2 only
-```
-
-We used transformers 4.45.1, bitsandbytes 0.41.0 and peft 0.5.0. The HQQ version used for the paper was not
-recorded.
-
-## 2. Get the model and data
+## 2. Compare two runs
 
 ```bash
-pip install -U "huggingface_hub[cli]"
-huggingface-cli download mengwei0427/StreamVLN_Video_qwen_1_5_r2r_rxr_envdrop_scalevln_v1_3 \
-    --local-dir checkpoints/streamvln
+python evaluation/compare.py IQ4_NL BF16                    # two released runs
+python evaluation/compare.py outputs/eval/nf4 NF4           # your run against a released one
 ```
 
-| Data | Where to get it | Put it in | Needed for |
-|---|---|---|---|
-| Matterport3D scenes | [project page](https://niessner.github.io/Matterport/) (access request) | `data/scene_datasets/mp3d/` | LATTE rollouts, simulator |
-| VLN-CE R2R episodes | [StreamVLN instructions](https://github.com/InternRobotics/StreamVLN#-data-preparation) | `data/datasets/r2r/{train,val_seen,val_unseen}/` | LATTE rollouts, simulator |
-| R2R trajectory data (v1-3) | [Hugging Face](https://huggingface.co/datasets/cywan/StreamVLN-Trajectory-Data) | `data/trajectory_data/R2R/` with `annotations_v1-3.json` and `images/` | pruning |
+Runs are compared episode by episode: McNemar's test for success, a permutation test for SPL, and bootstrap
+confidence intervals.
 
-To keep data elsewhere, set `EDGEVLN_DATA=/path/to/data`.
+## 3. Evaluate in the simulator
 
-## 3. Quantize
-
-Only the feed-forward weights of the language model are quantized. Everything else stays in BF16.
-
-```python
-from quantization.loader import load_streamvln
-model, tokenizer = load_streamvln("checkpoints/streamvln", quant="nf4")   # none int8 nf4 int4 int2 iq4nl
-```
-
-To save a smaller checkpoint: `python quantization/export.py --model_path checkpoints/streamvln --quant int4 --out checkpoints/streamvln-int4`
-
-`iq4nl` converts the weights to exactly the values IQ4_NL stores, but keeps them in BF16, so it measures accuracy
-and saves no memory. The 7.94 GB version is a GGUF file that runs in llama.cpp.
-
-## 4. Train LATTE
+Follow steps 1 and 2 of the [`basevln`](../../tree/basevln) README to install Habitat and download the model and
+data. This branch contains all the `basevln` code, so no second clone is needed.
 
 ```bash
-# a. run the BF16 model in the simulator and save hidden states (this is the slow part; it can be resumed)
+# quick check with two episodes
+torchrun --nproc_per_node=1 evaluation/run_habitat.py --model_path checkpoints/streamvln \
+    --quant nf4 --max_episodes 2 --output_path outputs/eval/check
+
+# all 1,839 episodes; run the same command again to resume
+torchrun --nproc_per_node=1 evaluation/run_habitat.py --model_path checkpoints/streamvln \
+    --quant nf4 --output_path outputs/eval/nf4
+```
+
+| Model | Options |
+|---|---|
+| BF16 | `--quant none` |
+| INT8, NF4, INT4, INT2, IQ4_NL (PyTorch) | `--quant int8`, `nf4`, `int4`, `int2`, `iq4nl` |
+| Pruned and healed | `--model_path checkpoints/pruned/<name>_healed --window_policy clear --attn flash_attention_2` |
+
+A full run of a pruned model took about 11 hours on an RTX A6000. The IQ4_NL runs in llama.cpp need the driver from
+[`deployment`](../../tree/deployment), which is not released yet.
+
+## 4. Score LATTE
+
+```bash
+python evaluation/score_latte.py results/latte_traces/IQ4_NL.npz
+```
+
+For your own head, collect val-unseen rollouts first and then score them:
+
+```bash
 torchrun --nproc_per_node=1 latte/collect_rollouts.py --model_path checkpoints/streamvln \
-    --eval_split train --max_episodes 3184 --output_path outputs/latte/train
-torchrun --nproc_per_node=1 latte/collect_rollouts.py --model_path checkpoints/streamvln \
-    --eval_split val_seen --max_episodes 174 --output_path outputs/latte/val_seen
-
-# b. train ten seeds (runs on the CPU)
-python latte/train.py --train outputs/latte/train --calib outputs/latte/val_seen --seeds 0-9 \
-    --out outputs/latte/heads
-
-# c. convert one head for the llama.cpp driver
-python latte/export_head.py outputs/latte/heads/mlp_L22-28_s8.pt latte_L22-28_s8.bin
+    --eval_split val_unseen --output_path outputs/latte/val_unseen
+python evaluation/score_latte.py outputs/latte/val_unseen --head outputs/latte/heads/mlp_L22-28_s8.pt
 ```
 
-LATTE gives two scores at each decision: how close the goal is, and whether to stop now. It stops the robot when
-the closeness has passed a threshold and then fallen by 0.05, the stop score is at least 0.05, and at least 10
-steps have been taken. The rule is in [`latte/policy.py`](latte/policy.py).
+LATTE can only stop the robot earlier, so replaying a recorded episode gives the same outcome as running it again.
 
-`latte/select_layers.py` compares input layers with cross-validation on the training rollouts.
+## 5. Measure on the Jetson
 
-A retrained head will not match the released one exactly. Expect seeds to differ by several episodes out of 1,839,
-and report the mean over seeds.
-
-## 5. Prune and heal (optional)
+> **Not usable yet.** This needs the llama.cpp driver, the model files and the replay episodes, which are coming
+> soon. These scripts were simplified from the ones used for the paper and have not been re-run on the robot.
 
 ```bash
-bash pruning/run.sh
+export DRIVER=/path/to/streamvln-driver MODEL=iq4nl.gguf MMPROJ=mmproj.gguf HEAD=latte.bin DATASET=replay_episodes
+bash jetson/measure.sh idle        # power at rest, run first
+bash jetson/measure.sh baseline    # then: pruning, reuse, pruning_reuse, random_reuse, edgevln
 ```
 
-This ranks MLP channels, writes four pruned models the size of the INT8, IQ4_NL, INT4 and INT2 models, and repairs
-each with LoRA distillation from the BF16 model. It needs a GPU with bfloat16 support and `flash-attn`. Healing
-took 47 to 72 minutes per model on an RTX A6000. At every size, quantization gave a higher success rate.
-
-## 6. Next
-
-- Measure success rate: [`evaluation`](../../tree/evaluation)
-- Run on the robot: [`deployment`](../../tree/deployment)
-
-## Changes to StreamVLN
-
-- `streamvln/streamvln_eval.py`: the first prompt after a context clear always includes its history frames (the
-  original crashed when the model returned fewer than four actions); optional hooks and episode subsets were added.
-- `streamvln/streamvln_dagger.py`: the scene folder is an argument.
-- `streamvln/dataset/vln_action_dataset.py`: added a missing import.
-- `streamvln_agent.py`, `http_realworld_server.py`: `--model_path` is required instead of pointing to a private path.
-- Unused EVA-CLIP encoders and demo images were removed from `llava/`.
+Each run replays the same recorded frames, logs input power at 10 Hz, and writes a summary with time per step,
+stall time, energy per step and peak memory. Energy per step is the mean power while active (above 8 W) times the
+time per step. Memory is the peak for the whole board.
 
 Licence: [CC BY-NC-SA 4.0](LICENSE). Credits: [NOTICE.md](NOTICE.md).

@@ -1,0 +1,14 @@
+configuration,runtime,head_build,step_latency_s,stall_s,power_w,energy_j_per_step,peak_ram_gib
+BF16 (20 GPU layers),llama.cpp,no,12.7692,89.59,10.71,136.74,14.72
+INT8,PyTorch,no,,,,,14.35
+INT4,PyTorch,no,5.5495,,19.59,108.70,14.87
+NF4,PyTorch,no,1.0875,10.56,19.12,20.79,13.51
+INT2,PyTorch,no,5.6211,,19.79,111.23,14.16
+IQ4_NL,llama.cpp,no,0.7111,9.199,17.69,12.57,10.49
+IQ4_NL + voxel pruning,llama.cpp,no,0.6798,7.635,17.83,12.12,10.39
+IQ4_NL + embedding reuse,llama.cpp,no,0.6476,6.484,17.93,11.61,10.61
+IQ4_NL + voxel pruning + reuse,llama.cpp,no,0.6179,4.961,17.93,11.08,10.55
+IQ4_NL + random pruning + reuse,llama.cpp,no,0.6154,4.975,17.97,11.06,10.55
+EdgeVLN (voxel pruning + reuse + LATTE),llama.cpp,yes,0.6193,4.997,18.00,11.15,10.69
+IQ4_NL (repeat with the LATTE build),llama.cpp,yes,0.7104,9.188,17.74,12.60,10.47
+IQ4_NL + voxel pruning + reuse (repeat with the LATTE build),llama.cpp,yes,0.6132,4.972,18.04,11.06,10.50

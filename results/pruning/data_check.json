@@ -1,0 +1,33 @@
+{
+ "episodes": 10819,
+ "misaligned": 0,
+ "misaligned_examples": [],
+ "frame_sizes_sampled": {
+  "640x480": 22
+ },
+ "contains_stop_action": 0,
+ "starts_with_minus1": 10819,
+ "splits": {
+  "healval": {
+   "episodes": 50,
+   "scenes": 4,
+   "samples": 121,
+   "last_window_ends_in_stop": 50,
+   "episodes_checked_for_stop": 50
+  },
+  "calib": {
+   "episodes": 128,
+   "scenes": 10,
+   "samples": 314,
+   "last_window_ends_in_stop": 128,
+   "episodes_checked_for_stop": 128
+  },
+  "heal": {
+   "episodes": 822,
+   "scenes": 45,
+   "samples": 1914,
+   "last_window_ends_in_stop": 822,
+   "episodes_checked_for_stop": 822
+  }
+ }
+}
