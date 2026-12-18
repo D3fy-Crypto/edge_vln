@@ -1,87 +1,52 @@
-# EdgeVLN
+# EdgeVLN · `deployment`
 
-**A vision-language navigation model that runs entirely on a robot's own computer.**
+Run EdgeVLN on an NVIDIA Jetson Orin NX with 16 GB of memory.
 
-You tell the robot where to go in plain English. EdgeVLN watches the camera and picks the next move, with no
-server and no network connection. It runs [StreamVLN](https://github.com/InternRobotics/StreamVLN), an
-8-billion-parameter model, on an NVIDIA Jetson Orin NX with 16 GB of memory.
+[Overview](../../tree/main) · [basevln](../../tree/basevln) · [evaluation](../../tree/evaluation) · **deployment**
 
-![Camera and instruction go into EdgeVLN on the Jetson, which outputs the next action](assets/edgevln-overview.png)
+> **Coming soon.** The llama.cpp driver has not been uploaded yet, so there is nothing to build on this branch
+> today. This page describes what will be here. Model files will be on Hugging Face, not in git.
 
-## Which branch do I need?
+## What will be released
 
-This page is the front door. The code is in three branches.
-
-| I want to… | Branch | Needs |
+| Item | Where | Status |
 |---|---|---|
-| Quantize, prune or fine-tune the model, or train the LATTE stop head | [`basevln`](../../tree/basevln) | GPU workstation |
-| Check the paper's numbers, or evaluate a model in the simulator | [`evaluation`](../../tree/evaluation) | any computer for the numbers; a GPU for the simulator |
-| Run EdgeVLN on a robot | [`deployment`](../../tree/deployment) | Jetson Orin NX 16 GB |
+| llama.cpp driver: source, build files and instructions | [`llama.cpp/`](llama.cpp) | coming soon |
+| Language model, IQ4_NL GGUF (7.04 GB) | Hugging Face | coming soon |
+| Vision encoder and projector GGUF (0.90 GB) | Hugging Face | coming soon |
+| LATTE head (7.5 MB) | Hugging Face | coming soon |
+| Replay episodes for speed and power tests | to be decided | coming soon |
 
-## Try it now
+## How it will work
 
-This recomputes the paper's accuracy results from the released per-episode data. It takes seconds and needs no
-GPU, no model weights and no simulator.
+The driver is one program that loads the two GGUF files and the LATTE head, then waits for requests over HTTP. The
+robot sends a camera frame, depth, pose and the instruction, and gets back the next action.
 
-```bash
-git clone -b evaluation https://github.com/<owner>/EdgeVLN.git
-cd EdgeVLN
-pip install numpy scipy
-python evaluation/check_paper_numbers.py
-```
+| Feature | What it does | Default in EdgeVLN |
+|---|---|---|
+| IQ4_NL weights | 4-bit feed-forward layers; the rest stays at 16 bits | on |
+| Embedding reuse | saves the embeddings of up to 64 frames, so past frames are not encoded again | on |
+| Voxel pruning | drops repeated views of the same 25 cm cube from the memory | on |
+| LATTE | can stop the robot before the model does | on, threshold 0.31 |
 
-## What EdgeVLN changes
+## Expected performance
 
-1. **A smaller model.** The feed-forward weights, 71% of the checkpoint, are stored in 4 bits (IQ4_NL) and run
-   with llama.cpp instead of PyTorch.
-2. **A shorter pause.** Every 32 steps the model clears its context and re-reads 8 past frames, and the robot
-   has to wait. EdgeVLN saves the embeddings of those frames and drops repeated views of the same place.
-3. **A better stop.** Many failures are *overshoots*: the robot reaches the goal and walks past it. **LATTE**, a
-   7.5 MB add-on, reads the model's hidden states and can stop the robot earlier.
+Jetson Orin NX 16 GB, average of 5 replayed episodes:
 
-## Results
-
-**On the robot** (Jetson Orin NX 16 GB, average of 5 replayed episodes)
-
-| Setup | Time per step | Pause every 32 steps | Energy per step | Peak memory |
+| Configuration | Time per step | Pause every 32 steps | Energy per step | Peak memory |
 |---|--:|--:|--:|--:|
-| PyTorch + NF4 | 1.09 s | 10.56 s | 20.79 J | 13.51 GiB |
-| llama.cpp + IQ4_NL | 0.71 s | 9.20 s | 12.57 J | 10.49 GiB |
-| **EdgeVLN** | **0.62 s** | **5.00 s** | **11.15 J** | **10.69 GiB** |
+| IQ4_NL | 0.711 s | 9.20 s | 12.57 J | 10.49 GiB |
+| + voxel pruning | 0.680 s | 7.64 s | 12.12 J | 10.39 GiB |
+| + embedding reuse | 0.618 s | 4.96 s | 11.08 J | 10.55 GiB |
+| + LATTE (EdgeVLN) | 0.619 s | 5.00 s | 11.15 J | 10.69 GiB |
 
-EdgeVLN is 1.76× faster per step and uses 1.87× less energy than PyTorch + NF4.
+The full-precision model does not fit on the GPU: with 20 layers on the GPU and the rest on the CPU, it needs
+12.8 s per step.
 
-**In simulation** (VLN-CE R2R val-unseen, 1,839 episodes)
+## Until then
 
-| Model | Weights | Success rate |
-|---|--:|--:|
-| StreamVLN, full precision | 16.06 GB | 57.69% |
-| StreamVLN, IQ4_NL | 7.94 GB | 57.31% |
-| IQ4_NL + LATTE, mean of 10 training seeds | 7.94 GB + 7.5 MB | **58.19%** |
-| IQ4_NL + LATTE, best seed (the one on the robot) | 7.94 GB + 7.5 MB | 58.62% |
+- Evaluate or quantize the model on a workstation: [`evaluation`](../../tree/evaluation) and
+  [`basevln`](../../tree/basevln).
+- Train a LATTE head and convert it to the driver's format: `latte/export_head.py` in `basevln`.
 
-The two LATTE rows do not include memory-token pruning. With pruning, the best seed reaches 58.56%. LATTE is
-scored by replaying recorded episodes: it can only stop the robot earlier, so the steps before the stop are
-unchanged.
-
-How we got here, including what we tried and rejected: [docs/experiments.md](docs/experiments.md).
-
-## Release status
-
-| Item | Status |
-|---|---|
-| Quantization, pruning and LATTE training code | available in [`basevln`](../../tree/basevln) |
-| Evaluation code and per-episode results | available in [`evaluation`](../../tree/evaluation) |
-| llama.cpp driver for the Jetson | coming soon in [`deployment`](../../tree/deployment) |
-| Model weights (GGUF files, LATTE head) | coming soon on Hugging Face |
-
-Weights are never stored in this repository.
-
-## Citation
-
-The paper is under review. Citation details will be added here.
-
-## Licence and credits
-
-[CC BY-NC-SA 4.0](LICENSE), for non-commercial use. EdgeVLN builds on StreamVLN, LLaVA-NeXT, TRL and
-llama.cpp; see [NOTICE.md](NOTICE.md).
+Licence: [CC BY-NC-SA 4.0](LICENSE). Credits: [NOTICE.md](NOTICE.md).
