@@ -24,8 +24,8 @@ This recomputes the paper's accuracy results from the released per-episode data.
 GPU, no model weights and no simulator.
 
 ```bash
-git clone -b evaluation https://github.com/<owner>/EdgeVLN.git
-cd EdgeVLN
+git clone -b evaluation https://github.com/D3fy-Crypto/edge_vln.git
+cd edge_vln
 pip install numpy scipy
 python evaluation/check_paper_numbers.py
 ```
